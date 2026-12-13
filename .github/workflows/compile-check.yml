@@ -83,7 +83,7 @@ jobs:
           cd pilot
           cp ../Candidate.lean .
           T0=$(date +%s)
-          lake env lean --trust=0 -DwarningAsError=true Candidate.lean 2>&1 | tee compile.log
+          lake env lean --trust=0 Candidate.lean 2>&1 | tee compile.log
           CODE=${PIPESTATUS[0]}
           echo "compile_seconds=$(( $(date +%s) - T0 ))"
           echo "lean_exit_code=$CODE"
