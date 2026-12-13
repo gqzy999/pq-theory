@@ -1,0 +1,90 @@
+name: compile-check
+on:
+  workflow_dispatch:
+    inputs:
+      head_sha:
+        description: Full SHA of public PR head to compile
+        required: true
+        type: string
+      slug:
+        description: Artifact slug (research/artifacts/<slug>.json)
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: compile-check-${{ inputs.head_sha }}-${{ inputs.slug }}
+  cancel-in-progress: true
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout exact head (sparse)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ inputs.head_sha }}
+          fetch-depth: 1
+          sparse-checkout: research/artifacts
+          persist-credentials: false
+      - name: Verify SHA and extract source
+        id: extract
+        env:
+          HEAD_SHA: ${{ inputs.head_sha }}
+          SLUG: ${{ inputs.slug }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+          python3 - <<'PY'
+          import json, os
+          slug = os.environ["SLUG"]
+          assert slug.replace("-","").replace("_","").isalnum(), "bad slug"
+          d = json.load(open(f"research/artifacts/{slug}.json"))
+          print("imports:", d["imports"], "theorem:", d["theorem"], "deps:", d.get("dependencies"))
+          assert not d.get("dependencies"), "dependencies not supported in pilot"
+          with open("Candidate.lean","w") as f:
+              for i in d["imports"]:
+                  f.write(f"import {i}\n")
+              f.write(d["source"])
+              f.write(f"\n#print axioms {d['theorem']}\n")
+          PY
+          wc -c Candidate.lean; df -h / | tail -1
+      - name: Cache Mathlib build
+        uses: actions/cache@0057852bfaa89a567f7cfa03a1e87b076bdd3219
+        with:
+          path: pilot/.lake
+          key: pq-theory-lean-v4.36.0-mathlib-v4.36.0-${{ hashFiles('Candidate.lean') }}
+          restore-keys: |
+            pq-theory-lean-v4.36.0-mathlib-v4.36.0-
+      - name: Setup Lean and Mathlib
+        run: |
+          set -euo pipefail
+          T0=$(date +%s)
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain leanprover/lean4:v4.36.0
+          export PATH="$HOME/.elan/bin:$PATH"
+          mkdir -p pilot && cd pilot
+          cat > lean-toolchain <<'EOF'
+          leanprover/lean4:v4.36.0
+          EOF
+          cat > lakefile.lean <<'EOF'
+          import Lake
+          open Lake DSL
+          package pilot
+          require mathlib from git "https://github.com/leanprover-community/mathlib4" @ "v4.36.0"
+          EOF
+          if [ ! -d .lake/packages/mathlib ]; then lake update; fi
+          lake exe cache get || true
+          echo "setup_seconds=$(( $(date +%s) - T0 ))"
+          du -sh .lake 2>/dev/null || true
+      - name: Compile candidate
+        run: |
+          set -uo pipefail
+          export PATH="$HOME/.elan/bin:$PATH"
+          cd pilot
+          cp ../Candidate.lean .
+          T0=$(date +%s)
+          lake env lean --trust=0 -DwarningAsError=true Candidate.lean 2>&1 | tee compile.log
+          CODE=${PIPESTATUS[0]}
+          echo "compile_seconds=$(( $(date +%s) - T0 ))"
+          echo "lean_exit_code=$CODE"
+          exit $CODE
