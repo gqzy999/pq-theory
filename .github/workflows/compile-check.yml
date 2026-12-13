@@ -50,7 +50,7 @@ jobs:
           PY
           wc -c Candidate.lean; df -h / | tail -1
       - name: Cache Mathlib build
-        uses: actions/cache@0057852bfaa89a567f7cfa03a1e87b076bdd3219
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
           path: pilot/.lake
           key: pq-theory-lean-v4.36.0-mathlib-v4.36.0-${{ hashFiles('Candidate.lean') }}
