@@ -87,6 +87,7 @@ jobs:
           SLUG: ${{ inputs.slug }}
         run: |
           set -uo pipefail
+          set +e
           export PATH="$HOME/.elan/bin:$PATH"
           sha256sum tool-src/.github/tools/lean_preflight.py
           T0=$(date +%s)
